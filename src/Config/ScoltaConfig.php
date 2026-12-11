@@ -354,7 +354,10 @@ class ScoltaConfig
      * One map rather than a flat property per string. Keys the browser reads
      * (see LABEL_DEFAULTS in assets/js/scolta.js): 'expandedTerms' (default
      * 'Also try:'), 'aiOverview' (default 'AI Overview'), 'sort' (default
-     * 'Sort:') and 'sortRelevance' (default 'Relevance'). Values render as
+     * 'Sort:'), 'sortRelevance' (default 'Relevance'), and the query
+     * expansion wording in the results header: 'expansionOn', 'expansionOff',
+     * 'expansionTurnOff', 'expansionTurnOffLong' and 'expansionTurnOn' (see
+     * $expansionStatus and docs/CONFIG_REFERENCE.md). Values render as
      * text (HTML-escaped); a missing, empty, or non-string value falls back
      * to the browser's default, and unknown keys are ignored. Emitted
      * top-level into window.scolta via normalizedLabels().
@@ -403,6 +406,54 @@ class ScoltaConfig
      * @stability experimental
      */
     public array $sortOptions = [];
+
+    /**
+     * How the browser widget renders $sortOptions.
+     *
+     * - 'links' (default): the "Sort: Relevance | <label> ..." link list.
+     * - 'select': a labelled <select> holding the same choices.
+     *
+     * Both write the same `?sort=` parameter and go through Scolta.setSort().
+     * Has no effect while $sortOptions is empty. An unrecognized value clamps
+     * to 'links'. Emitted top-level into window.scolta.
+     *
+     * @var string
+     * @since 2.0.0
+     * @stability experimental
+     */
+    public string $sortControl = 'links';
+
+    /**
+     * Accepted values for $sortControl.
+     *
+     * @var string[]
+     */
+    public const SORT_CONTROLS = ['links', 'select'];
+
+    /**
+     * Where the results header says whether query expansion is on.
+     *
+     * - 'inline' (default): inside the count sentence, as it has always been:
+     *   `Showing 12 of 74 results for "food" (with expanded terms - disable)`.
+     * - 'separate': the count sentence ends at the query and filters, and the
+     *   status with its switch follows as its own `.scolta-expansion-status`
+     *   element ("Includes expanded terms. Turn off").
+     *
+     * The wording in both is the `expansion*` keys of $labels. An unrecognized
+     * value clamps to 'inline'. Emitted top-level into window.scolta.
+     *
+     * @var string
+     * @since 2.0.0
+     * @stability experimental
+     */
+    public string $expansionStatus = 'inline';
+
+    /**
+     * Accepted values for $expansionStatus.
+     *
+     * @var string[]
+     */
+    public const EXPANSION_STATUSES = ['inline', 'separate'];
 
     /**
      * Hide facet values whose result count is zero for the current query.
@@ -876,6 +927,8 @@ class ScoltaConfig
             'labels' => $this->normalizedLabels(),
             'valueLabels' => $this->normalizedValueLabels(),
             'sortOptions' => $this->normalizedSortOptions(),
+            'sortControl' => $this->normalizedSortControl(),
+            'expansionStatus' => $this->normalizedExpansionStatus(),
             // SAYT — top-level, not scoring keys. scolta.js reads each as
             // instanceConfig.<camelCase> with a fallback byte-equal to the
             // default here, and BrowserConfigParityTest diffs the two sets.
@@ -990,6 +1043,32 @@ class ScoltaConfig
         }
 
         return array_values($normalized);
+    }
+
+    /**
+     * $sortControl clamped to a value the browser understands.
+     *
+     * @since 2.0.0
+     * @stability experimental
+     */
+    public function normalizedSortControl(): string
+    {
+        return in_array($this->sortControl, self::SORT_CONTROLS, true)
+            ? $this->sortControl
+            : 'links';
+    }
+
+    /**
+     * $expansionStatus clamped to a value the browser understands.
+     *
+     * @since 2.0.0
+     * @stability experimental
+     */
+    public function normalizedExpansionStatus(): string
+    {
+        return in_array($this->expansionStatus, self::EXPANSION_STATUSES, true)
+            ? $this->expansionStatus
+            : 'inline';
     }
 
     /**

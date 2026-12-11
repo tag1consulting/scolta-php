@@ -397,6 +397,95 @@ describe('the results-header expansion switch', () => {
     });
 });
 
+describe('expansion wording from the labels map', () => {
+
+    // boot() merges opts.sayt into the top level of window.scolta.
+    const SML = {
+        expansionOn: 'Includes related terms.',
+        expansionOff: 'Exact matches only.',
+        expansionTurnOff: 'Turn off',
+        expansionTurnOn: 'Include related terms',
+    };
+    const status = (win) => win.document.querySelector('.scolta-expansion-status');
+    const count = (win) => win.document.querySelector('.scolta-results-count');
+
+    test('inline: every fragment is overridable, and escaped', async () => {
+        const env = await boot({ sayt: { labels: {
+            expansionOn: 'plus <b>related</b> terms',
+            expansionTurnOff: 'turn off',
+            expansionTurnOn: 'include related terms',
+        } } });
+        await search(env, 'alpha');
+        expect(normalize(headerText(env.window)))
+            .toContain('for "alpha" (plus <b>related</b> terms - turn off)');
+        expect(env.window.document.querySelector('#scolta-results-header b')).toBeNull();
+        expect(status(env.window)).toBeNull();
+
+        await clickToggle(env);
+        expect(normalize(headerText(env.window))).toContain('for "alpha" - include related terms');
+    });
+
+    test('inline: the no-count switch label is its own key', async () => {
+        const env = await boot({ barren: true, sayt: { labels: { expansionTurnOffLong: 'stop adding terms' } } });
+        await search(env, 'alpha');
+        expect(toggle(env.window).textContent).toBe('stop adding terms');
+    });
+
+    test('separate: the count sentence ends at the query and the status is its own element', async () => {
+        const env = await boot({ sayt: { expansionStatus: 'separate', labels: SML } });
+        await search(env, 'alpha');
+
+        expect(normalize(count(env.window).textContent)).toMatch(/^Showing \d+ of \d+ results for "alpha"$/);
+        expect(status(env.window).getAttribute('data-scolta-expansion')).toBe('on');
+        expect(normalize(status(env.window).textContent)).toBe('Includes related terms. Turn off');
+        expect(toggle(env.window).textContent).toBe('Turn off');
+
+        await clickToggle(env);
+        expect(env.expandCalls.length).toBe(1);
+        expect(normalize(count(env.window).textContent)).toMatch(/results for "alpha"$/);
+        expect(status(env.window).getAttribute('data-scolta-expansion')).toBe('off');
+        expect(normalize(status(env.window).textContent)).toBe('Exact matches only. Include related terms');
+
+        await clickToggle(env);
+        expect(env.expandCalls.length).toBe(2);
+        expect(status(env.window).getAttribute('data-scolta-expansion')).toBe('on');
+    });
+
+    test('separate: stock wording when no labels are set', async () => {
+        const env = await boot({ sayt: { expansionStatus: 'separate' } });
+        await search(env, 'alpha');
+        expect(normalize(status(env.window).textContent)).toBe('Includes expanded terms. Turn off');
+        await clickToggle(env);
+        expect(normalize(status(env.window).textContent)).toBe('Exact matches only. Include expanded terms');
+    });
+
+    test('separate: an empty result set keeps the status line', async () => {
+        const env = await boot({ barren: true, sayt: { expansionStatus: 'separate', labels: SML } });
+        await search(env, 'alpha');
+        expect(cards(env.window).length).toBe(0);
+        expect(count(env.window)).toBeNull();
+        expect(normalize(status(env.window).textContent)).toBe('Includes related terms. Turn off');
+    });
+
+    test('separate: nothing when expansion is withheld; status alone when there is no switch', async () => {
+        const off = await boot({ scoring: { AI_EXPAND_QUERY: false }, sayt: { expansionStatus: 'separate' } });
+        await search(off, 'alpha');
+        expect(status(off.window)).toBeNull();
+
+        const noSwitch = await boot({ scoring: { EXPANSION_TOGGLE: false }, sayt: { expansionStatus: 'separate', labels: SML } });
+        await search(noSwitch, 'alpha');
+        expect(toggle(noSwitch.window)).toBeNull();
+        expect(normalize(status(noSwitch.window).textContent)).toBe('Includes related terms.');
+    });
+
+    test('an unrecognized expansionStatus is inline', async () => {
+        const env = await boot({ sayt: { expansionStatus: 'sideways' } });
+        await search(env, 'alpha');
+        expect(status(env.window)).toBeNull();
+        expect(normalize(headerText(env.window))).toContain('(with expanded terms - disable)');
+    });
+});
+
 describe('the switch narrows and never widens', () => {
 
     test('a deployment with expansion off renders no switch at all', async () => {
