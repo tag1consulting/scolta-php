@@ -405,3 +405,82 @@ describe('configured sort control', () => {
         expect(control(win).querySelector('b')).toBeNull();
     });
 });
+
+describe('sort control as a drop-down', () => {
+
+    const TOP = {
+        sortControl: 'select',
+        labels: { sort: 'Sort by' },
+        sortOptions: [{ field: 'date', direction: 'desc', label: 'Newest' }],
+    };
+    const control = win => win.document.querySelector('#scolta-sort-indicator');
+    const select = win => control(win).querySelector('select');
+    const choose = async (win, value) => {
+        select(win).value = value;
+        select(win).dispatchEvent(new win.Event('change', { bubbles: true }));
+        await settle();
+    };
+
+    test('renders a labelled select instead of the links', async () => {
+        const win = createWindow(INDEX, null, null, TOP);
+        await runSearch(win, 'fractions');
+        expect(control(win).querySelector('a')).toBeNull();
+        // The label wraps the select, which is what associates them.
+        const label = select(win).closest('label');
+        expect(label.classList.contains('scolta-sort-control')).toBe(true);
+        expect(label.querySelector('.scolta-sort-label').textContent).toBe('Sort by');
+        expect([...select(win).options].map(o => [o.value, o.textContent]))
+            .toEqual([['', 'Relevance'], ['date:desc', 'Newest']]);
+        expect(select(win).value).toBe('');
+    });
+
+    test('choosing an option sorts in place and writes ?sort=; Relevance undoes it', async () => {
+        const win = createWindow(INDEX, null, null, TOP);
+        await runSearch(win, 'fractions');
+
+        await choose(win, 'date:desc');
+        expect(urlsOf(win)).toEqual(['/doc-2', '/doc-3', '/doc-1']);
+        expect(select(win).value).toBe('date:desc');
+        expect(new URL(win.location.href).searchParams.get('sort')).toBe('date:desc');
+
+        await choose(win, '');
+        expect(win.Scolta.getSort()).toBeNull();
+        expect(new URL(win.location.href).searchParams.has('sort')).toBe(false);
+    });
+
+    test('the select element survives a re-sort, so keyboard focus does', async () => {
+        const win = createWindow(INDEX, null, null, TOP);
+        await runSearch(win, 'fractions');
+        const before = select(win);
+        before.focus();
+        await choose(win, 'date:desc');
+        expect(select(win)).toBe(before);
+        expect(win.document.activeElement).toBe(before);
+    });
+
+    test('?sort= on load selects that option', async () => {
+        const win = createWindow(INDEX, null, 'https://example.com/search?q=fractions&sort=date:desc', TOP);
+        await settle();
+        expect(select(win).value).toBe('date:desc');
+    });
+
+    test('a sort in force that is not an option is added as the selected one', async () => {
+        const win = createWindow(INDEX, null, null, TOP);
+        await runSearch(win, 'fractions');
+        win.Scolta.setSort({ field: 'date', direction: 'asc' });
+        await settle();
+        expect(select(win).value).toBe('date:asc');
+        expect(select(win).selectedOptions[0].textContent).toBe('date (lowest first)');
+        expect(control(win).querySelector('.scolta-sort-badge')).toBeNull();
+
+        await choose(win, '');
+        expect([...select(win).options].map(o => o.value)).toEqual(['', 'date:desc']);
+    });
+
+    test('an unrecognized sortControl is the link list', async () => {
+        const win = createWindow(INDEX, null, null, Object.assign({}, TOP, { sortControl: 'radio' }));
+        await runSearch(win, 'fractions');
+        expect(select(win)).toBeNull();
+        expect(control(win).querySelectorAll('a[data-scolta-sort]').length).toBe(2);
+    });
+});
