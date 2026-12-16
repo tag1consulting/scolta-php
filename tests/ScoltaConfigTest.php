@@ -1090,6 +1090,39 @@ class ScoltaConfigTest extends TestCase
     }
 
     // ------------------------------------------------------------------
+    // sortControl / expansionStatus — which shape two header controls take
+    // ------------------------------------------------------------------
+
+    public function testSortControlAndExpansionStatusDefaultToTodaysUi(): void
+    {
+        $browser = (new ScoltaConfig())->toBrowserConfig();
+        $this->assertSame('links', $browser['sortControl']);
+        $this->assertSame('inline', $browser['expansionStatus']);
+    }
+
+    public function testSortControlAndExpansionStatusRoundTripTopLevel(): void
+    {
+        $browser = ScoltaConfig::fromArray([
+            'sort_control' => 'select',
+            'expansion_status' => 'separate',
+        ])->toBrowserConfig();
+        $this->assertSame('select', $browser['sortControl']);
+        $this->assertSame('separate', $browser['expansionStatus']);
+        $this->assertArrayNotHasKey('sortControl', $browser['scoring']);
+        $this->assertArrayNotHasKey('expansionStatus', $browser['scoring']);
+    }
+
+    public function testUnrecognizedSortControlAndExpansionStatusClampToDefaults(): void
+    {
+        $browser = ScoltaConfig::fromArray([
+            'sort_control' => 'radio',
+            'expansion_status' => 'sideways',
+        ])->toBrowserConfig();
+        $this->assertSame('links', $browser['sortControl']);
+        $this->assertSame('inline', $browser['expansionStatus']);
+    }
+
+    // ------------------------------------------------------------------
     // labels — per-site overrides for user-facing UI strings
     // ------------------------------------------------------------------
 

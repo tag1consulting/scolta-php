@@ -28,6 +28,30 @@
  *                                              sort: 'Sort:' — prefix on the sort control.
  *                                              sortRelevance: 'Relevance' — the control's first
  *                                                option, the unsorted order.
+ *                                              expansionOn: 'with expanded terms' — status text
+ *                                                while query expansion is on.
+ *                                              expansionOff: '' — status text while the visitor
+ *                                                has it off (expansionStatus 'separate' only).
+ *                                              expansionTurnOff: 'disable' — the switch, after
+ *                                                the status text.
+ *                                              expansionTurnOffLong: 'disable expanded terms' —
+ *                                                the switch with no status text before it
+ *                                                (expansionStatus 'inline' only).
+ *                                              expansionTurnOn: 'expand terms' — the switch
+ *                                                while expansion is off.
+ *                                            Under expansionStatus 'separate' the defaults are
+ *                                            'Includes expanded terms.' / 'Exact matches only.' /
+ *                                            'Turn off' / 'Include expanded terms'.
+ *   expansionStatus: 'inline'              — Optional: where the results header says whether
+ *                                            query expansion is on. 'inline' (default) folds it
+ *                                            into the count sentence: '... for "q" (with expanded
+ *                                            terms - disable)'. 'separate' leaves the count
+ *                                            sentence alone and renders the status and its switch
+ *                                            as a .scolta-expansion-status element after it.
+ *   sortControl: 'links'                   — Optional: how sortOptions render. 'links' (default) is
+ *                                            the "Sort: Relevance | Newest" link list; 'select' is
+ *                                            a labelled <select>. Same ?sort= URL and setSort()
+ *                                            behaviour either way.
  *   sortOptions: []                        — Optional: the orders the results can be put in, besides
  *                                            relevance, as [{ field, direction: 'asc'|'desc', label }].
  *                                            Non-empty renders a "Sort: Relevance | <label> ..."
@@ -692,15 +716,45 @@
     aiOverview: 'AI Overview',
     sort: 'Sort:',
     sortRelevance: 'Relevance',
+    expansionOn: 'with expanded terms',
+    expansionOff: '',
+    expansionTurnOff: 'disable',
+    expansionTurnOffLong: 'disable expanded terms',
+    expansionTurnOn: 'expand terms',
+  };
+
+  // The inline defaults are fragments of the count sentence ("(with expanded
+  // terms - disable)") and do not read as a line of their own, so the
+  // separate status line has its own.
+  const SEPARATE_EXPANSION_LABEL_DEFAULTS = {
+    expansionOn: 'Includes expanded terms.',
+    expansionOff: 'Exact matches only.',
+    expansionTurnOff: 'Turn off',
+    expansionTurnOn: 'Include expanded terms',
   };
 
   function getInstanceLabels() {
     const l = (instanceConfig && instanceConfig.labels) || {};
+    const defaults = expansionStatusMode() === 'separate'
+      ? Object.assign({}, LABEL_DEFAULTS, SEPARATE_EXPANSION_LABEL_DEFAULTS)
+      : LABEL_DEFAULTS;
     const out = {};
-    for (const key of Object.keys(LABEL_DEFAULTS)) {
-      out[key] = (typeof l[key] === 'string' && l[key] !== '') ? l[key] : LABEL_DEFAULTS[key];
+    for (const key of Object.keys(defaults)) {
+      out[key] = (typeof l[key] === 'string' && l[key] !== '') ? l[key] : defaults[key];
     }
     return out;
+  }
+
+  // Where the results header reports query expansion (TOP-LEVEL instance
+  // config, the hideEmptyFacets pattern). An unrecognized value resolves to
+  // 'inline', the header every existing site has.
+  function expansionStatusMode() {
+    return (instanceConfig && instanceConfig.expansionStatus) === 'separate' ? 'separate' : 'inline';
+  }
+
+  // How sortOptions render: 'links' unless the site asked for 'select'.
+  function sortControlMode() {
+    return (instanceConfig && instanceConfig.sortControl) === 'select' ? 'select' : 'links';
   }
 
   // Site-supplied display text for indexed filter values (TOP-LEVEL instance
@@ -2300,8 +2354,12 @@
     }
   }
 
+  function sortDirectionLabel(override) {
+    return override.direction === 'desc' ? 'highest first' : 'lowest first';
+  }
+
   function sortBadgeHtml(override) {
-    const dirLabel = override.direction === 'desc' ? 'highest first' : 'lowest first';
+    const dirLabel = sortDirectionLabel(override);
     return '<span class="scolta-sort-badge">Sorted by: ' + escapeHtml(override.field) +
       ' (' + dirLabel + ') ' +
       '<button class="scolta-sort-dismiss" data-scolta-sort-dismiss aria-label="Remove sort">×</button></span>';
@@ -2319,6 +2377,9 @@
   // one and a sort that fell back to relevance both show the truth. A sort in
   // force that is none of the options (a hint on another field) keeps its
   // badge beside the control, or nothing on screen would name it.
+  //
+  // sortControl 'select' renders the same choices as a labelled <select>; see
+  // renderSortSelect().
   function renderSortIndicator(override) {
     const el = els.sortIndicator;
     const active = (override && override.field) ? override : null;
@@ -2335,6 +2396,10 @@
     }
     const labels = getInstanceLabels();
     const isActive = o => !!active && o.field === active.field && o.direction === active.direction;
+    if (sortControlMode() === 'select') {
+      renderSortSelect(el, labels, options, active, isActive);
+      return;
+    }
     const optionHtml = (label, value, current) =>
       '<a class="scolta-sort-option" href="' + escapeAttr(sortHref(value)) + '"' +
       ' data-scolta-sort="' + escapeAttr(value) + '"' +
@@ -2349,6 +2414,49 @@
     if (active && !options.some(isActive)) html += ' ' + sortBadgeHtml(active);
     el.style.display = 'block';
     el.innerHTML = html;
+  }
+
+  // The sort control as a drop-down. The <label> wraps the <select>, so the
+  // two are associated without an id (the scaffold may be on a page twice).
+  // A native select brings its own keyboard behaviour; a change is handed to
+  // setSort() by the delegated change listener, so URL and state behave as
+  // they do for the links.
+  //
+  // A select always shows one value, so a sort in force that is none of the
+  // options (a hint on another field) is added as a selected option of its
+  // own instead of the badge the link list hangs beside itself.
+  //
+  // Repainted after every search, like the links. When the option list has not
+  // changed the value is set on the existing element: replacing a select the
+  // visitor is arrowing through would drop its focus and close its list.
+  function renderSortSelect(el, labels, options, active, isActive) {
+    const entries = [{ value: '', label: labels.sortRelevance }];
+    for (const o of options) {
+      entries.push({ value: o.field + ':' + o.direction, label: o.label });
+    }
+    const activeValue = active ? active.field + ':' + active.direction : '';
+    if (active && !options.some(isActive)) {
+      entries.push({ value: activeValue, label: active.field + ' (' + sortDirectionLabel(active) + ')' });
+    }
+    el.style.display = 'block';
+    const existing = el.querySelector('select[data-scolta-sort-select]');
+    const labelEl = el.querySelector('.scolta-sort-label');
+    if (existing && labelEl && labelEl.textContent === labels.sort &&
+        existing.options.length === entries.length &&
+        entries.every((entry, i) => existing.options[i].value === entry.value && existing.options[i].textContent === entry.label)) {
+      existing.value = activeValue;
+      return;
+    }
+    const hadFocus = !!existing && document.activeElement === existing;
+    el.innerHTML = '<label class="scolta-sort-control scolta-sort-control--select">' +
+      '<span class="scolta-sort-label">' + escapeHtml(labels.sort) + '</span>' +
+      '<select class="scolta-sort-select" data-scolta-sort-select>' +
+      entries.map(entry =>
+        '<option value="' + escapeAttr(entry.value) + '"' +
+        (entry.value === activeValue ? ' selected' : '') + '>' + escapeHtml(entry.label) + '</option>'
+      ).join('') +
+      '</select></label>';
+    if (hadFocus) el.querySelector('select').focus();
   }
 
   function dismissSortOverride() {
@@ -5833,11 +5941,12 @@
   function expansionToggleLink(CONFIG, isExpanded) {
     if (userSort) return '';
     if (!CONFIG.EXPANSION_TOGGLE || !CONFIG.AI_EXPAND_QUERY_ALLOWED) return '';
+    const labels = getInstanceLabels();
     const label = expansionOptedOut()
-      ? 'expand terms'
-      : (isExpanded ? 'disable' : 'disable expanded terms');
+      ? labels.expansionTurnOn
+      : (isExpanded ? labels.expansionTurnOff : labels.expansionTurnOffLong);
     return '<button type="button" class="scolta-expansion-toggle" data-scolta-expansion-toggle>' +
-      label + '</button>';
+      escapeHtml(label) + '</button>';
   }
 
   // The switch as it appears beside the result count: folded into the
@@ -5848,9 +5957,29 @@
     if (userSort) return '';
     const link = expansionToggleLink(CONFIG, isExpanded);
     if (isExpanded) {
-      return link ? ' (with expanded terms - ' + link + ')' : ' (with expanded terms)';
+      const on = escapeHtml(getInstanceLabels().expansionOn);
+      return link ? ' (' + on + ' - ' + link + ')' : ' (' + on + ')';
     }
     return link ? ' - ' + link : '';
+  }
+
+  // expansionStatus 'separate': the same state as its own element after the
+  // count sentence, "<status text> <switch>". The status text describes the
+  // switch rather than this render, so it reads "on" from the first paint of
+  // a search and not only once an expansion has landed; without a switch
+  // there is nothing to describe, and it appears only when terms were added.
+  // data-scolta-expansion is "on" or "off" for a site's CSS.
+  function expansionStatusHtml(CONFIG, isExpanded) {
+    if (userSort) return '';
+    // isExpanded true: the status text precedes, so the short switch label.
+    const link = expansionToggleLink(CONFIG, true);
+    if (!link && !isExpanded) return '';
+    const on = !link || !expansionOptedOut();
+    const labels = getInstanceLabels();
+    const text = on ? labels.expansionOn : labels.expansionOff;
+    return '<span class="scolta-expansion-status" data-scolta-expansion="' + (on ? 'on' : 'off') + '">' +
+      (text ? '<span class="scolta-expansion-status-text">' + escapeHtml(text) + '</span>' : '') +
+      (text && link ? ' ' : '') + link + '</span>';
   }
 
   function renderResults(isExpanded, renderReason) {
@@ -5894,9 +6023,15 @@
       // expansion off is most likely to want it back, and clearing the header
       // here would strand them with no way to ask for it.
       // No toggle on a browse: there is no query to expand.
-      header.innerHTML = currentQuery && expansionToggleLink(CONFIG, false)
-        ? "<span>" + expansionToggleLink(CONFIG, false) + "</span>"
-        : "";
+      if (!currentQuery) {
+        header.innerHTML = "";
+      } else if (expansionStatusMode() === 'separate') {
+        header.innerHTML = expansionStatusHtml(CONFIG, false);
+      } else {
+        header.innerHTML = expansionToggleLink(CONFIG, false)
+          ? "<span>" + expansionToggleLink(CONFIG, false) + "</span>"
+          : "";
+      }
       noResults.style.display = "block";
       loadMore.style.display = "none";
       emitResultsRendered([], [], [], false);
@@ -5918,7 +6053,9 @@
     const showing = Math.min(startIndex + CONFIG.RESULTS_PER_PAGE, filtered.length);
     // A browse has no query to expand, so the expansion toggle is meaningless
     // there; keyword searches keep it.
-    const expandLabel = currentQuery ? expansionCountLabel(CONFIG, isExpanded) : '';
+    const separateStatus = expansionStatusMode() === 'separate';
+    const expandLabel = currentQuery && !separateStatus ? expansionCountLabel(CONFIG, isExpanded) : '';
+    const expandStatus = currentQuery && separateStatus ? expansionStatusHtml(CONFIG, isExpanded) : '';
     const filterLabel = Object.keys(activeFilters).length > 0
       ? ' in ' + Object.entries(activeFilters)
           .filter(([, vals]) => vals instanceof Set && vals.size > 0)
@@ -5964,7 +6101,7 @@
     // the right: the two figures describe the same list, and reading them
     // together ("Showing 12 of 276 results") is what makes the second one
     // mean anything.
-    header.innerHTML = `<span>Showing ${showing.toLocaleString()} of ${totalCount.toLocaleString()} ${resultNoun}${forLabel}${filterLabel}${expandLabel}${orFallbackLabel}</span>`;
+    header.innerHTML = `<span class="scolta-results-count">Showing ${showing.toLocaleString()} of ${totalCount.toLocaleString()} ${resultNoun}${forLabel}${filterLabel}${expandLabel}${orFallbackLabel}</span>${expandStatus}`;
 
     const renderer = activeResultRenderer();
     // Cheap identity of the current highlight set. Expansion grows
@@ -6349,6 +6486,12 @@
       const filterEl = e.target.closest("[data-scolta-filter-dim]");
       if (filterEl) {
         toggleFilter(filterEl.dataset.scoltaFilterDim, filterEl.dataset.scoltaFilterVal);
+        return;
+      }
+      // Sort drop-down → that order, in place ('' is relevance)
+      const sortSelect = e.target.closest("[data-scolta-sort-select]");
+      if (sortSelect) {
+        setSort(sortFromUrlParam(sortSelect.value));
       }
     });
 
